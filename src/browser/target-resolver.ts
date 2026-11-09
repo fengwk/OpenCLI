@@ -386,21 +386,22 @@ export function boundingRectResolvedJs(opts: { skipScroll?: boolean; forClick?: 
       // CDP click hit-tests at (x,y) and delivers the event to whatever is
       // topmost there — an overlay/sibling can silently swallow it. Classify:
       //   'target'   — the point is the target or a light-DOM descendant.
-      //   'ancestor' — the point is an ANCESTOR of the target. This is the
-      //                open-shadow-DOM case (elementFromPoint returns the shadow
-      //                *host*, not the shadow content) and the "point sits over
-      //                the target's own wrapper background" case. In both a CDP
-      //                click at (x,y) still reaches the target — CDP hit-testing
-      //                pierces shadow roots, and light-DOM clicks bubble up — so
-      //                it is trustworthy, unlike an unrelated overlay.
-      //   'other'    — an unrelated element covers the point (the real overlay
-      //                bug); the caller then dispatches a direct DOM click.
+      //   'ancestor' — the actual shadow host of the target. Native hit-testing
+      //                pierces that root even though document.elementFromPoint
+      //                exposes only the host.
+      //   'other'    — another element, including a light-DOM ancestor's
+      //                pseudo-overlay. Clicking an ordinary ancestor cannot
+      //                bubble DOWN to its child. Use the existing DOM fallback.
       const hitClass = (px, py) => {
         let at = null;
         try { at = document.elementFromPoint(px, py); } catch (e) { return 'none'; }
         if (!at) return 'none';
         if (at === hitTarget || hitTarget.contains(at)) return 'target';
-        if (at.contains && at.contains(hitTarget)) return 'ancestor';
+        let root = hitTarget.getRootNode?.();
+        while (root?.host) {
+          if (at === root.host) return 'ancestor';
+          root = root.host.getRootNode?.();
+        }
         return 'other';
       };
       let hit = visible ? hitClass(x, y) : 'none';

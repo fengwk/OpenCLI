@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.0.2-fengwk.6] — fork release
+
+CLI-only click hit-test repair. Browser Bridge remains **1.0.39**; no daemon limit, extension or protocol changes.
+
+- Do not trust an ordinary light-DOM ancestor as a native click target. Ancestor pseudo-overlays can intercept the click and leave the intended button inactive; classify them as occlusion and use the existing DOM click fallback.
+- Preserve native clicks for actual shadow hosts, including nested roots, without assuming `host.contains(shadowChild)` is true.
+
 ## [2.0.2-fengwk.5] — fork release
 
 CLI-only Douyin search repair. Browser Bridge remains **1.0.39**, with no extension or protocol changes.

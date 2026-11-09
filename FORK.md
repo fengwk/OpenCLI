@@ -21,6 +21,14 @@ Use it when merging back to mainline or rebasing onto upstream.
 
 ## Changelog (fork)
 
+### 2026-11-10
+
+#### Click hit-testing for ancestor pseudo-overlays
+
+CLI `2.0.2-fengwk.6` / unchanged extension `1.0.39`.
+
+Ordinary ancestor hits (including ChatGPT's HTML pseudo-overlay) are no longer treated as proof that a trusted click reaches a descendant button. They use the existing DOM fallback. Only actual hosts on the target's shadow-root chain retain the `ancestor` native-click classification. No permissions, daemon body limits, download routing or input security checks change.
+
 ### 2026-11-05
 
 #### Douyin search command budget

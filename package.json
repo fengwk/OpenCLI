@@ -1,6 +1,6 @@
 {
   "name": "@jackwener/opencli",
-  "version": "2.0.2-fengwk.5",
+  "version": "2.0.2-fengwk.6",
   "publishConfig": {
     "access": "public",
     "provenance": true

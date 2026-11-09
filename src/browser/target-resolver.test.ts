@@ -95,17 +95,44 @@ describe('boundingRectResolvedJs runtime behavior', () => {
     expect(out.w).toBe(40);
   });
 
-  it('treats an ancestor hit as trustworthy (open shadow-DOM host / own wrapper) and keeps the centre', () => {
-    // elementFromPoint returns a light-DOM ancestor (e.g. the shadow host) that
-    // contains the target — CDP pierces to the target, so this must NOT fall back.
+  it('trusts an actual shadow host even though light-DOM contains cannot see its child', () => {
+    // A real shadow child is not in host.children and host.contains(child) is false.
+    // CDP still pierces that root, so the actual host must remain a native hit.
     const host = makeEl({ tag: 'div', rect: { left: 0, top: 0, width: 120, height: 60 } });
     const btn = makeEl({ tag: 'button', rect: { left: 10, top: 10, width: 100, height: 40 } });
-    btn.parentElement = host; host.children = [btn];
+    btn.getRootNode = () => ({ host });
+    host.getRootNode = () => ({ nodeType: 9 });
+    expect(host.contains(btn)).toBe(false);
     const out = runRect(btn, () => host); // topmost at every point is the host (ancestor)
     expect(out.hit).toBe('ancestor');
     expect(out.retargeted).toBe(false);
     // centre kept — no wasted probing when the hit is already trustworthy
     expect(out.x).toBe(60); expect(out.y).toBe(30);
+  });
+
+  it('rejects a light-DOM ancestor pseudo-overlay instead of falsely reporting a native hit', () => {
+    // ChatGPT can expose HTML as the topmost hit over an ordinary child button.
+    // Events sent to HTML never activate the child's onClick handler.
+    const html = makeEl({ tag: 'html', rect: { left: 0, top: 0, width: 1200, height: 800 } });
+    const btn = makeEl({ tag: 'button', rect: { left: 10, top: 10, width: 100, height: 40 } });
+    btn.parentElement = html; html.children = [btn];
+    btn.getRootNode = () => ({ nodeType: 9 });
+    expect(runRect(btn, () => html).hit).toBe('other');
+  });
+
+  it('recognizes nested shadow hosts but not an overlay above the outer host', () => {
+    // Only hosts on the composed-root chain are trusted; generic containment
+    // above a host is still an overlay, not proof that input reaches the button.
+    const outer = makeEl({ tag: 'div', rect: { left: 0, top: 0, width: 200, height: 100 } });
+    const inner = makeEl({ tag: 'div', rect: { left: 0, top: 0, width: 150, height: 80 } });
+    const btn = makeEl({ tag: 'button', rect: { left: 10, top: 10, width: 100, height: 40 } });
+    btn.getRootNode = () => ({ host: inner });
+    inner.getRootNode = () => ({ host: outer });
+    outer.getRootNode = () => ({ nodeType: 9 });
+    expect(runRect(btn, () => outer).hit).toBe('ancestor');
+    const overlay = makeEl({ tag: 'html', rect: { left: 0, top: 0, width: 1200, height: 800 } });
+    overlay.children = [outer];
+    expect(runRect(btn, () => overlay).hit).toBe('other');
   });
 
   it('hover/dblClick mode (forClick omitted) returns the plain element centre with no hit-test', () => {

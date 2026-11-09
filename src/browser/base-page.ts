@@ -330,8 +330,8 @@ export abstract class BasePage implements IPage {
     const meta = { hit: rect?.hit, retargeted: rect?.retargeted } as const;
 
     // Trust a CDP click when the point hit-tests onto the target, a descendant,
-    // or an ancestor (open shadow-DOM host / own wrapper — CDP still reaches the
-    // target there). Only an unrelated overlay ('other') forces the el.click()
+    // or its actual shadow host (CDP still reaches the shadow target there).
+    // Ordinary ancestor/pseudo-overlays are 'other' and force the el.click()
     // fallback, which dispatches straight on the node. See issues #2076/#2071.
     if (rect?.visible === true && (rect.hit === 'target' || rect.hit === 'ancestor')) {
       const success = await this.tryNativeClick(rect.x, rect.y);
