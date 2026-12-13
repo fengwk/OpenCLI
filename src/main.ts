@@ -62,7 +62,9 @@ if (argv[0] === 'completion' && argv.length >= 2) {
 
 // Fast path: --get-completions — read from manifest, skip discovery
 const getCompIdx = process.argv.indexOf('--get-completions');
-if (getCompIdx !== -1) {
+const hasDynamicPluginHint = Boolean(process.env.OPENCLI_PLUGINS?.trim())
+  || argv.some((token) => token === '--plugin' || token.startsWith('--plugin='));
+if (getCompIdx !== -1 && !hasDynamicPluginHint) {
   // Only include manifests that actually exist on disk.
   // With sparse override, the user clis dir may exist but have no manifest.
   const manifestPaths = [getCliManifestPath(BUILTIN_CLIS)];
@@ -93,7 +95,14 @@ if (getCompIdx !== -1) {
 // ── Full startup path ───────────────────────────────────────────────────
 // Dynamic imports: these are deferred so the fast path above never pays the cost.
 try {
-  const { discoverClis, discoverPlugins, ensureUserCliCompatShims, ensureUserAdapters } = await import('./discovery.js');
+  const {
+    discoverClis,
+    discoverDynamicPlugins,
+    discoverPlugins,
+    ensureUserCliCompatShims,
+    ensureUserAdapters,
+    extractDynamicPluginPaths,
+  } = await import('./discovery.js');
   const { getCompletions } = await import('./completion.js');
   const { runCli } = await import('./cli.js');
   const { emitHook } = await import('./hooks.js');
@@ -121,6 +130,7 @@ try {
     ]);
     await discoverClis(USER_CLIS);
     await discoverPlugins();
+    await discoverDynamicPlugins(extractDynamicPluginPaths(argv));
   }
 
   // Register exit hook: notice appears after command output (same as npm/gh/yarn)

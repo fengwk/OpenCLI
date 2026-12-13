@@ -53,6 +53,10 @@ export function createProgram(BUILTIN_CLIS: string, USER_CLIS: string): Command 
     .description('Make any website your CLI. Zero setup. AI-powered.')
     .version(PKG_VERSION)
     .option('--profile <name>', 'Chrome profile/context alias for Browser Bridge commands')
+    .option('--plugin <path>', 'Load additional plugin file, plugin directory, or plugin collection (repeatable)', (value: string, previous: string[]) => {
+      previous.push(value);
+      return previous;
+    }, [] as string[])
     .enablePositionalOptions()
     .exitOverride()
     .configureOutput({ writeErr: () => {} });

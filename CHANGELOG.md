@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.0.2-fengwk.7] — fork release
+
+CLI-only dynamic plugin loading support. Browser Bridge remains **1.0.39**; no extension, daemon, or protocol changes.
+
+- Add repeatable root `--plugin <path>` flag and `OPENCLI_PLUGINS` environment variable to load additional JS/MJS plugins per invocation without installing into `~/.opencli/plugins/`.
+- Support single `.js`/`.mjs` modules, single plugin directories, plugin collection directories (e.g. `<skill-dir>/plugins/<site>/`), and `opencli-plugin.json` monorepo roots with compatibility checks and fail-fast validation for missing paths or raw `.ts` files.
+- Resolve `@jackwener/opencli/*` in-process via Node module hooks (`registerHooks` / `register` + CJS `_resolveFilename`) so read-only and skill-bundled plugin directories work with zero `node_modules/` writes.
+- Propagate `--plugin` through leading-dash positional escaping, completion fallback, `list --manifest`, `adapter check`, and `adapter test`.
+
 ## [2.0.2-fengwk.6] — fork release
 
 CLI-only click hit-test repair. Browser Bridge remains **1.0.39**; no daemon limit, extension or protocol changes.

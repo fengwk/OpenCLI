@@ -309,8 +309,11 @@ cli({
         const explicitArgs = opts.args === undefined ? fixture?.args : parseSeedArgs(opts.args);
         const cliArgs = expandFixtureArgs(explicitArgs);
         const invocation = resolveBrowserVerifyInvocation();
-        const profile = command.optsWithGlobals().profile;
-        const args = [...invocation.args, ...(profile ? ['--profile', profile] : []), site, commandName,
+        const globals = command.optsWithGlobals();
+        const profile = globals.profile;
+        const pluginPaths: string[] = Array.isArray(globals.plugin) ? globals.plugin : [];
+        const pluginArgs = pluginPaths.flatMap((p) => ['--plugin', p]);
+        const args = [...invocation.args, ...(profile ? ['--profile', profile] : []), ...pluginArgs, site, commandName,
         ...cliArgs, '--format', 'json', ...(opts.trace !== 'off' ? ['--trace', opts.trace] : [])];
         let result: any;
         try {

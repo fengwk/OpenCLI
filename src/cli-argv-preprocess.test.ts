@@ -82,9 +82,13 @@ describe('escapeLeadingDashPositional', () => {
       .toEqual(['twitter', 'lists', '-something']);
   });
 
-  it('works when --profile or another root flag precedes the site', () => {
+  it('works when --profile, --plugin, or another root flag precedes the site', () => {
     expect(escapeLeadingDashPositional(['--profile', 'work', 'boss', 'detail', '-abc'], manifest))
       .toEqual(['--profile', 'work', 'boss', 'detail', '--', '-abc']);
+    expect(escapeLeadingDashPositional(['--plugin', '/tmp/my-plugins', 'boss', 'detail', '-abc'], manifest))
+      .toEqual(['--plugin', '/tmp/my-plugins', 'boss', 'detail', '--', '-abc']);
+    expect(escapeLeadingDashPositional(['--plugin=/tmp/my-plugins', '--profile', 'work', 'boss', 'detail', '-abc'], manifest))
+      .toEqual(['--plugin=/tmp/my-plugins', '--profile', 'work', 'boss', 'detail', '--', '-abc']);
   });
 
   it('works for any adapter, not just boss', () => {

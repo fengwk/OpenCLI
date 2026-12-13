@@ -14,11 +14,12 @@ import * as path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import yaml from 'js-yaml';
 import { type InternalCliCommand, Strategy, registerCommand } from './registry.js';
-import { getErrorMessage } from './errors.js';
+import { PluginError, getErrorMessage } from './errors.js';
 import { log } from './logger.js';
 import type { ManifestEntry } from './manifest-types.js';
 import { findPackageRoot, getCliManifestPath } from './package-paths.js';
-import { linkHostOpencli } from './plugin-runtime.js';
+import { checkCompatibility, getEnabledPlugins, isMonorepo, readPluginManifest } from './plugin-manifest.js';
+import { linkHostOpencli, registerHostOpencliResolver } from './plugin-runtime.js';
 
 /** User runtime directory: ~/.opencli */
 export const USER_OPENCLI_DIR = path.join(os.homedir(), '.opencli');
@@ -222,26 +223,243 @@ export async function discoverPlugins(pluginRoot: string = PLUGINS_DIR): Promise
   }));
 }
 
+const DYNAMIC_ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--profile']);
+
+function isLoadablePluginJsFile(file: string): boolean {
+  return (
+    (file.endsWith('.js') && !file.endsWith('.d.js') && !file.endsWith('.test.js'))
+    || (file.endsWith('.mjs') && !file.endsWith('.test.mjs'))
+  );
+}
+
+function isPluginTsSourceFile(file: string): boolean {
+  return file.endsWith('.ts') && !file.endsWith('.d.ts') && !file.endsWith('.test.ts');
+}
+
+function resolveDynamicPathInput(rawPath: string): string {
+  if (rawPath.startsWith('file://')) {
+    return path.resolve(fileURLToPath(rawPath));
+  }
+  return path.resolve(rawPath);
+}
+
+/**
+ * Extract dynamic plugin paths from `OPENCLI_PLUGINS` (delimited by `path.delimiter`)
+ * followed by root `--plugin <path>` / `--plugin=<path>` flags before the subcommand.
+ */
+export function extractDynamicPluginPaths(
+  argv: readonly string[],
+  envValue: string | undefined = process.env.OPENCLI_PLUGINS,
+): string[] {
+  const paths: string[] = [];
+
+  if (envValue) {
+    for (const part of envValue.split(path.delimiter)) {
+      const trimmed = part.trim();
+      if (trimmed) paths.push(trimmed);
+    }
+  }
+
+  let i = 0;
+  while (i < argv.length) {
+    const token = argv[i];
+    if (!token || token === '--' || !token.startsWith('-')) break;
+    if (token === '--plugin') {
+      const next = argv[i + 1];
+      if (next === undefined) break;
+      if (next.trim()) paths.push(next.trim());
+      i += 2;
+      continue;
+    }
+    if (token.startsWith('--plugin=')) {
+      const value = token.slice('--plugin='.length).trim();
+      if (value) paths.push(value);
+      i += 1;
+      continue;
+    }
+    if (DYNAMIC_ROOT_VALUE_FLAGS.has(token) && i + 1 < argv.length) {
+      i += 2;
+      continue;
+    }
+    i += 1;
+  }
+
+  return paths;
+}
+
+/**
+ * Discover and register dynamic plugins passed via `--plugin` or `OPENCLI_PLUGINS`.
+ *
+ * Unlike installed `~/.opencli/plugins/`, dynamic plugins are loaded without writing
+ * `node_modules/@jackwener/opencli` into the target directory — host package imports
+ * resolve in-process via `registerHostOpencliResolver()`.
+ *
+ * Each path may be:
+ *   1. A single `.js` / `.mjs` command module
+ *   2. A monorepo directory containing `opencli-plugin.json` with `plugins: { ... }`
+ *   3. A single plugin directory containing top-level `.js` / `.mjs` command files
+ *   4. A plugin collection directory whose subdirectories are plugins (e.g. `<skill-dir>/plugins/`)
+ */
+export async function discoverDynamicPlugins(rawPaths: readonly string[]): Promise<void> {
+  if (rawPaths.length === 0) return;
+
+  registerHostOpencliResolver();
+  const visitedDirs = new Set<string>();
+  const visitedFiles = new Set<string>();
+
+  for (const rawPath of rawPaths) {
+    let resolved: string;
+    try {
+      resolved = resolveDynamicPathInput(rawPath);
+    } catch {
+      throw new PluginError(`Invalid dynamic plugin path: ${rawPath}`, 'Provide a valid filesystem path or file:// URL.');
+    }
+
+    let stat: fs.Stats;
+    try {
+      stat = await fs.promises.stat(resolved);
+    } catch {
+      throw new PluginError(`Dynamic plugin path does not exist: ${rawPath}`, 'Verify the path passed to --plugin or OPENCLI_PLUGINS.');
+    }
+
+    if (stat.isFile()) {
+      await loadDynamicPluginFile(resolved, rawPath, visitedFiles);
+      continue;
+    }
+
+    if (stat.isDirectory()) {
+      await discoverDynamicPluginDirectory(resolved, visitedDirs, visitedFiles);
+      continue;
+    }
+
+    throw new PluginError(`Dynamic plugin path must be a file or directory: ${rawPath}`);
+  }
+}
+
+async function loadDynamicPluginFile(
+  filePath: string,
+  rawLabel: string,
+  visitedFiles: Set<string>,
+): Promise<void> {
+  const fileName = path.basename(filePath);
+  if (isPluginTsSourceFile(fileName)) {
+    throw new PluginError(
+      `Dynamic plugin file "${rawLabel}" is TypeScript (.ts). Compile it to .js or .mjs before loading via --plugin.`,
+      'Dynamic plugins load .js/.mjs directly without runtime transpilation.',
+    );
+  }
+  if (!isLoadablePluginJsFile(fileName)) {
+    throw new PluginError(
+      `Dynamic plugin file must be a .js or .mjs module: ${rawLabel}`,
+      'Point --plugin at a .js/.mjs file, a plugin directory, or a plugin collection directory.',
+    );
+  }
+
+  const canonical = await stableWarningKey(filePath);
+  if (visitedFiles.has(canonical)) return;
+  visitedFiles.add(canonical);
+
+  if (!(await isCliModule(filePath))) {
+    log.warn(`Dynamic plugin file ${filePath} does not register any OpenCLI commands or hooks.`);
+    return;
+  }
+
+  await import(pathToFileURL(filePath).href).catch((err) => {
+    log.warn(`Dynamic plugin ${fileName}: ${getErrorMessage(err)}`);
+  });
+}
+
+async function discoverDynamicPluginDirectory(
+  dir: string,
+  visitedDirs: Set<string>,
+  visitedFiles: Set<string>,
+  allowCollection = true,
+): Promise<void> {
+  const canonicalDir = await stableWarningKey(dir);
+  if (visitedDirs.has(canonicalDir)) return;
+  visitedDirs.add(canonicalDir);
+
+  const manifest = readPluginManifest(dir);
+  if (manifest && isMonorepo(manifest)) {
+    if (manifest.opencli && !checkCompatibility(manifest.opencli)) {
+      log.warn(`Skipping dynamic monorepo at ${dir}: requires opencli ${manifest.opencli}.`);
+      return;
+    }
+    for (const { name, entry } of getEnabledPlugins(manifest)) {
+      if (entry.opencli && !checkCompatibility(entry.opencli)) {
+        log.warn(`Skipping dynamic plugin "${name}": requires opencli ${entry.opencli}.`);
+        continue;
+      }
+      const subDir = path.resolve(dir, entry.path);
+      if (subDir !== dir && !subDir.startsWith(dir + path.sep)) {
+        log.warn(`Skipping dynamic plugin "${name}": path "${entry.path}" escapes ${dir}.`);
+        continue;
+      }
+      let subStat: fs.Stats;
+      try {
+        subStat = await fs.promises.stat(subDir);
+      } catch {
+        log.warn(`Skipping dynamic plugin "${name}": path "${entry.path}" not found under ${dir}.`);
+        continue;
+      }
+      if (!subStat.isDirectory()) continue;
+      await warnIgnoredYamlAdaptersInFlatDir(subDir, { owner: `plugin ${name}`, pluginMode: true });
+      await discoverPluginDir(subDir, name, visitedFiles);
+    }
+    return;
+  }
+
+  const entries = (await fs.promises.readdir(dir, { withFileTypes: true }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const hasTopLevelPluginCode = entries.some(
+    (entry) => entry.isFile() && (isLoadablePluginJsFile(entry.name) || isPluginTsSourceFile(entry.name)),
+  );
+
+  if (hasTopLevelPluginCode) {
+    if (manifest?.opencli && !checkCompatibility(manifest.opencli)) {
+      log.warn(`Skipping dynamic plugin "${manifest.name ?? path.basename(dir)}": requires opencli ${manifest.opencli}.`);
+      return;
+    }
+    const site = manifest?.name ?? path.basename(dir);
+    await warnIgnoredYamlAdaptersInFlatDir(dir, { owner: `plugin ${site}`, pluginMode: true });
+    await discoverPluginDir(dir, site, visitedFiles);
+    return;
+  }
+
+  if (!allowCollection) return;
+
+  // Treat as a plugin collection directory (e.g. `<skill-dir>/plugins/<site>/`).
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+    const childDir = path.join(dir, entry.name);
+    if (!(await isDiscoverablePluginDir(entry, childDir))) continue;
+    await discoverDynamicPluginDirectory(childDir, visitedDirs, visitedFiles, false);
+  }
+}
+
 /**
  * Flat scan: read ts/js files directly in a plugin directory.
  * Unlike discoverClisFromFs, this does NOT expect nested site subdirectories.
  */
-async function discoverPluginDir(dir: string, site: string): Promise<void> {
-  const files = await fs.promises.readdir(dir);
+async function discoverPluginDir(dir: string, site: string, visitedFiles?: Set<string>): Promise<void> {
+  const files = (await fs.promises.readdir(dir)).sort((a, b) => a.localeCompare(b));
   const fileSet = new Set(files);
   await Promise.all(files.map(async (file) => {
     const filePath = path.join(dir, file);
     if (isYamlAdapterFile(file)) {
       return;
     }
-    if (file.endsWith('.js') && !file.endsWith('.d.js')) {
+    if (isLoadablePluginJsFile(file)) {
+      if (visitedFiles) {
+        const canonical = await stableWarningKey(filePath);
+        if (visitedFiles.has(canonical)) return;
+        visitedFiles.add(canonical);
+      }
       if (!(await isCliModule(filePath))) return;
       await import(pathToFileURL(filePath).href).catch((err) => {
         log.warn(`Plugin ${site}/${file}: ${getErrorMessage(err)}`);
       });
-    } else if (
-      file.endsWith('.ts') && !file.endsWith('.d.ts') && !file.endsWith('.test.ts')
-    ) {
+    } else if (isPluginTsSourceFile(file)) {
       const jsFile = file.replace(/\.ts$/, '.js');
       // Prefer compiled .js — skip the .ts source file
       if (fileSet.has(jsFile)) return;

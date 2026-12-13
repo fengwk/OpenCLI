@@ -21,6 +21,14 @@ Use it when merging back to mainline or rebasing onto upstream.
 
 ## Changelog (fork)
 
+### 2026-12-14
+
+#### Dynamic per-invocation plugin loading (`--plugin` / `OPENCLI_PLUGINS`)
+
+CLI `2.0.2-fengwk.7` / unchanged extension `1.0.39`.
+
+Added repeatable root `--plugin <path>` and `OPENCLI_PLUGINS` (delimited by `path.delimiter`) so adapters stored inside skills or local workspaces run directly without `opencli plugin install`. Supports single `.js`/`.mjs` files, standalone plugin directories, plugin collection directories (immediate child plugins only, ignoring hidden dirs and `node_modules`), and `opencli-plugin.json` monorepo roots. Host `@jackwener/opencli/*` imports and `createRequire().resolve` resolve in-process without writing `node_modules/` symlinks into dynamic plugin directories. Propagated through `cli-argv-preprocess`, `list --manifest`, `adapter check`, and `adapter test`. No extension, daemon, or protocol changes.
+
 ### 2026-11-10
 
 #### Click hit-testing for ancestor pseudo-overlays
@@ -199,7 +207,7 @@ CLI `1.8.7-fengwk.9` and extension `1.0.30`.
 
 | Component | Version |
 |-----------|---------|
-| CLI (`@jackwener/opencli`) | `2.0.2-fengwk.5` (paired tag: `fork-v2.0.2-fengwk.5`) |
+| CLI (`@jackwener/opencli`) | `2.0.2-fengwk.7` (paired tag: `fork-v2.0.2-fengwk.7`) |
 | Extension | `1.0.39` (`compatRange`: `>=1.8.7`) |
 
 ### Auto-update policy (fork)

@@ -10,7 +10,7 @@ export interface DashPositionalManifestEntry {
   browser?: boolean;
 }
 
-const ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--profile']);
+const ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set(['--profile', '--plugin']);
 
 type OptionValueMode = 'none' | 'required' | 'optional';
 type OptionParse = { values: string[]; nextIndex: number };
